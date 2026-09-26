@@ -100,6 +100,10 @@ class ECGDashboard(QMainWindow):
         self.setCentralWidget(container)
 
         self.plot_data = deque([512] * 1000, maxlen=1000)
+        # أضف هذه السطور أسفل تعريف self.plot_data = deque(...)
+        self.total_samples_received = 0
+        self.current_absolute_peaks = []  # ستخزن [Absolute_Index, Y_Value]
+
         self.current_peaks = []
 
         # --- Feature objects (one class per feature) ---
@@ -141,18 +145,29 @@ class ECGDashboard(QMainWindow):
     # Graph
     # ------------------------------------------------------------------
     def store_live_chunk(self, chunk: list):
-        chunk_len = len(chunk)
         self.plot_data.extend(chunk)
-        for peak in self.current_peaks:
-            peak[0] -= chunk_len
-        self.current_peaks = [p for p in self.current_peaks if p[0] >= 0]
+        # نزيد العداد الكلي بالعينات الجديدة
+        self.total_samples_received += len(chunk)
+        
+        # (تم حذف كود تحريك القمم القديم من هنا لأننا سنعتمد على الموقع المطلق)
 
     def draw_graph(self):
+        # 1. تحديث خط الـ ECG الأزرق
         self.ecg_line.setData(list(self.plot_data))
-        if self.current_peaks:
-            x_peaks = [p[0] for p in self.current_peaks]
-            y_peaks = [p[1] for p in self.current_peaks]
-            self.peak_scatter.setData(x_peaks, y_peaks)
+        
+        # 2. تحديث النقاط الحمراء (R-Peaks)
+        if self.current_absolute_peaks:
+            # الشاشة تعرض آخر 1000 عينة، نحسب الرقم المطلق لأول عينة ظاهرة على يسار الشاشة
+            window_start = self.total_samples_received - 1000
+            
+            # تنظيف القمم القديمة التي خرجت من يسار الشاشة
+            self.current_absolute_peaks = [p for p in self.current_absolute_peaks if p[0] >= window_start]
+            
+            # تحويل الموقع المطلق إلى موقع نسبي على الشاشة (من 0 إلى 999) للرسم
+            x_draw = [p[0] - window_start for p in self.current_absolute_peaks]
+            y_draw = [p[1] for p in self.current_absolute_peaks]
+            
+            self.peak_scatter.setData(x_draw, y_draw)
         else:
             self.peak_scatter.setData([], [])
 
@@ -164,7 +179,7 @@ class ECGDashboard(QMainWindow):
         if not is_ok:
             self.status_label.setStyleSheet("font-size: 16px; color: red; font-weight: bold;")
             self.peak_scatter.setData([], [])
-            self.current_peaks = []
+            self.current_absolute_peaks = []
             self.bpm_label.setText("BPM: --")
             self.rr_label.setText("RR: -- ms")
             self.hrv_label.setText("HRV (RMSSD): -- ms")
@@ -192,16 +207,21 @@ class ECGDashboard(QMainWindow):
         self.hrv_label.setText(f"HRV (RMSSD): {hrv_value:.1f} ms")
         self.hrv_label.setStyleSheet("font-size: 22px; font-weight: bold; color: purple;")
 
-    def update_peaks_graph(self, x_peaks: list, y_peaks: list):
-        for new_x, new_y in zip(x_peaks, y_peaks):
+    def update_peaks_graph(self, samples_ago_list: list, y_peaks: list):
+        for samples_ago, new_y in zip(samples_ago_list, y_peaks):
+            # حساب الرقم التسلسلي المطلق لهذه القمة (متى حدثت بالضبط منذ تشغيل النظام)
+            abs_x = self.total_samples_received - samples_ago
+            
+            # منع التكرار: هل سجلنا هذه القمة من قبل؟
             is_duplicate = False
-            for i, existing_peak in enumerate(self.current_peaks):
-                if abs(existing_peak[0] - new_x) < 30:
-                    self.current_peaks[i] = [new_x, new_y]
+            for i, existing_peak in enumerate(self.current_absolute_peaks):
+                if abs(existing_peak[0] - abs_x) < 30: # سماحية 30 عينة
+                    self.current_absolute_peaks[i] = [abs_x, new_y]
                     is_duplicate = True
                     break
+            
             if not is_duplicate:
-                self.current_peaks.append([new_x, new_y])
+                self.current_absolute_peaks.append([abs_x, new_y])
 
     def update_apnea_status(self, is_apnea: bool, message: str):
         self.apnea_status_label.setText(f"Apnea Status: {message}")
@@ -260,7 +280,8 @@ class ECGDashboard(QMainWindow):
         self.timer.start(33)
         self.session_clock.start(1000)
         self.plot_data = deque([512] * 1000, maxlen=1000)
-        self.current_peaks = []
+        self.total_samples_received = 0
+        self.current_absolute_peaks = []
         self.bpm_label.setText("BPM: --")
         self.rr_label.setText("RR: -- ms")
         self.hrv_label.setText("HRV (RMSSD): -- ms")

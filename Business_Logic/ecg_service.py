@@ -36,7 +36,19 @@ class ECGPeakDetector(QThread):
         smoothed_data = np.array(smoothed_buffer)
 
         filtered_data = self._butter_bandpass_filter(raw_data, 0.5, 40.0, self.sample_rate)
-        threshold = np.mean(filtered_data) + 1.2 * np.std(filtered_data)
+        
+        # التعديل الجديد: استخدام الإحصاء المتين لحساب العتبة
+        median_val = np.median(filtered_data)
+        # حساب الانحراف المطلق للوسيط (MAD)
+        mad = np.median(np.abs(filtered_data - median_val))
+        
+        # إذا كان الإشارة مستقرة جداً (مدى ضعيف)، نضع حداً أدنى للعتبة لمنع التقاط الضجيج
+        if mad < 10: 
+            threshold = median_val + 50
+        else:
+            # العتبة = الوسيط + 4 أضعاف انحراف الوسيط المطلق
+            threshold = median_val + (4.0 * mad)
+
         min_distance = int(self.sample_rate * 0.4)
         peaks, _ = find_peaks(filtered_data, height=threshold, distance=min_distance)
 
@@ -53,17 +65,29 @@ class ECGPeakDetector(QThread):
 
     def _calculate_rr_intervals(self, absolute_peaks):
         rr_intervals_ms = []
-        if self.last_peak_absolute_time > 0:
+        last_valid_rr = None
+
+        if self.last_peak_absolute_time > 0 and len(absolute_peaks) > 0:
             rr_time_sec = (absolute_peaks[0] - self.last_peak_absolute_time) / self.sample_rate
             rr_ms = rr_time_sec * 1000.0
             if 300 < rr_ms < 2000:
                 rr_intervals_ms.append(rr_ms)
+                last_valid_rr = rr_ms
 
         for i in range(1, len(absolute_peaks)):
             rr_time_sec = (absolute_peaks[i] - absolute_peaks[i - 1]) / self.sample_rate
             rr_ms = rr_time_sec * 1000.0
+            
             if 300 < rr_ms < 2000:
+                # فلتر رفض الشوائب: إذا كان لدينا RR سابق، نرفض التغير اللحظي الذي يتجاوز 35%
+                if last_valid_rr is not None:
+                    change_ratio = abs(rr_ms - last_valid_rr) / last_valid_rr
+                    if change_ratio > 0.35:
+                        continue # تجاهل هذه القراءة لأنها غالباً نبضة وهمية (Noise/Artifact)
+                
                 rr_intervals_ms.append(rr_ms)
+                last_valid_rr = rr_ms
+                
         return rr_intervals_ms
 
     def _calculate_bpm(self, rr_intervals_ms):
@@ -75,11 +99,10 @@ class ECGPeakDetector(QThread):
         return int(60 / avg_rr_sec)
 
     def _map_ecg_peaks_to_ui(self, peaks, smoothed_data, buffer_len):
-        ui_window_size = 1000
-        offset = buffer_len - ui_window_size
-        x_indices = [int(p - offset) for p in peaks if p >= offset]
-        y_values = [int(smoothed_data[p]) for p in peaks if p >= offset]
-        return x_indices, y_values
+        # بدلاً من حساب موقع معقد، نحسب فقط: كم عينة مرت منذ حدوث هذه القمة؟
+        samples_ago = [buffer_len - p for p in peaks]
+        y_values = [int(smoothed_data[p]) for p in peaks]
+        return samples_ago, y_values
 
     def _butter_bandpass_filter(self, data, lowcut, highcut, fs, order=3):
         nyquist = 0.5 * fs
@@ -229,9 +252,11 @@ class ECGService(QObject):
         normal_rmssd = np.median(self.baseline_rmssd)
         drop_ratio = rmssd_t / normal_rmssd if normal_rmssd > 0 else 1.0
 
-        if drop_ratio >= 0.75:
+        # الكود الجديد لحماية خط الأساس من الانخفاضات والارتفاعات الشاذة:
+        # نقبل فقط القيم التي تقع بين 75% و 130% من الطبيعي
+        if 0.75 <= drop_ratio <= 1.30:
             self.baseline_rmssd.append(rmssd_t)
-
+            
         self._run_simplified_state_machine(drop_ratio, rmssd_t, normal_rmssd)
 
     def _run_simplified_state_machine(self, drop_ratio, current_rmssd, normal_rmssd):
