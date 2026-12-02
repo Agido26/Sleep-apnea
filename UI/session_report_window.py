@@ -198,12 +198,18 @@ class SessionReportWindow(QMainWindow):
         self.stack.setCurrentIndex(1)
 
     def _fill_events_table(self, events):
+        # امسح أي حالة قديمة (spans + محتوى) قبل الملء
+        self.events_table.clearSpans()
+        self.events_table.clearContents()
+        self.events_table.setRowCount(0)
+
         if not events:
             self.events_table.setRowCount(1)
             empty = QTableWidgetItem("No apnea events were detected during this session.")
             self.events_table.setItem(0, 0, empty)
             self.events_table.setSpan(0, 0, 1, len(self.EVENT_COLUMNS))
             return
+
         self.events_table.setRowCount(len(events))
         for row, ev in enumerate(events):
             status = "✔ complete" if ev.complete else "post-window pending"
@@ -221,7 +227,7 @@ class SessionReportWindow(QMainWindow):
             for col, text in enumerate(values):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                if col == 5:   # HRV drop column in red
+                if col == 5:
                     item.setForeground(QColor("darkred"))
                 self.events_table.setItem(row, col, item)
 
