@@ -19,6 +19,9 @@ class ECGPeakDetector(QThread):
         self.is_running = True
         self.absolute_sample_count = 0
         self.last_peak_absolute_time = 0
+        self.last_valid_rr = None
+        self.rejected_in_row = 0
+        self.recent_rr = deque(maxlen=5)
 
     def add_buffer(self, raw_buffer, smoothed_buffer):
         self.data_queue.put((raw_buffer, smoothed_buffer))
@@ -49,45 +52,41 @@ class ECGPeakDetector(QThread):
             # العتبة = الوسيط + 4 أضعاف انحراف الوسيط المطلق
             threshold = median_val + (4.0 * mad)
 
+        # A beat must also reach 40% of the R-peak height, so T waves are not counted
+        threshold = max(threshold, median_val + 0.4 * (np.percentile(filtered_data, 99.5) - median_val))
+
         min_distance = int(self.sample_rate * 0.4)
         peaks, _ = find_peaks(filtered_data, height=threshold, distance=min_distance)
 
-        if len(peaks) > 0:
-            absolute_peaks = [int(p) + self.absolute_sample_count - len(raw_data) for p in peaks]
-            rr_intervals_ms = self._calculate_rr_intervals(absolute_peaks)
-            self.last_peak_absolute_time = absolute_peaks[-1]
-            real_bpm = self._calculate_bpm(rr_intervals_ms)
-            x_indices, y_values = self._map_ecg_peaks_to_ui(peaks, smoothed_data, len(raw_data))
-            self.analysis_results.emit(real_bpm, x_indices, y_values, rr_intervals_ms)
-        else:
-            self.absolute_sample_count += len(raw_data)
-            self.analysis_results.emit(0, [], [], [])
+        # Each call brings 1 second of NEW samples; the window overlaps the previous one
+        self.absolute_sample_count += self.sample_rate
+        window_start = self.absolute_sample_count - len(raw_data)
 
-    def _calculate_rr_intervals(self, absolute_peaks):
+        # Count every beat only once. Beats in the last 0.2 s wait for the next call.
+        limit = len(raw_data) - int(self.sample_rate * 0.2)
+        new_peaks = [int(p) + window_start for p in peaks
+                     if p < limit and int(p) + window_start >= self.last_peak_absolute_time + min_distance]
+        rr_intervals_ms = self._calculate_rr_intervals(new_peaks)
+        self.recent_rr.extend(rr_intervals_ms)
+        bpm = self._calculate_bpm(list(self.recent_rr)) if len(peaks) else 0
+        x_indices, y_values = self._map_ecg_peaks_to_ui(peaks, smoothed_data, len(raw_data))
+        self.analysis_results.emit(bpm, x_indices, y_values, rr_intervals_ms)
+
+    def _calculate_rr_intervals(self, new_peaks):
         rr_intervals_ms = []
-        last_valid_rr = None
-
-        if self.last_peak_absolute_time > 0 and len(absolute_peaks) > 0:
-            rr_time_sec = (absolute_peaks[0] - self.last_peak_absolute_time) / self.sample_rate
-            rr_ms = rr_time_sec * 1000.0
-            if 300 < rr_ms < 2000:
-                rr_intervals_ms.append(rr_ms)
-                last_valid_rr = rr_ms
-
-        for i in range(1, len(absolute_peaks)):
-            rr_time_sec = (absolute_peaks[i] - absolute_peaks[i - 1]) / self.sample_rate
-            rr_ms = rr_time_sec * 1000.0
-            
-            if 300 < rr_ms < 2000:
-                # فلتر رفض الشوائب: إذا كان لدينا RR سابق، نرفض التغير اللحظي الذي يتجاوز 35%
-                if last_valid_rr is not None:
-                    change_ratio = abs(rr_ms - last_valid_rr) / last_valid_rr
-                    if change_ratio > 0.35:
-                        continue # تجاهل هذه القراءة لأنها غالباً نبضة وهمية (Noise/Artifact)
-                
-                rr_intervals_ms.append(rr_ms)
-                last_valid_rr = rr_ms
-                
+        for peak in new_peaks:
+            if self.last_peak_absolute_time > 0:
+                rr_ms = (peak - self.last_peak_absolute_time) / self.sample_rate * 1000.0
+                if 300 < rr_ms < 2000:
+                    jump = (self.last_valid_rr is not None and
+                            abs(rr_ms - self.last_valid_rr) / self.last_valid_rr > 0.35)
+                    if jump and self.rejected_in_row < 3:
+                        self.rejected_in_row += 1  # probably noise
+                    else:
+                        rr_intervals_ms.append(rr_ms)
+                        self.last_valid_rr = rr_ms
+                        self.rejected_in_row = 0
+            self.last_peak_absolute_time = peak
         return rr_intervals_ms
 
     def _calculate_bpm(self, rr_intervals_ms):
@@ -165,11 +164,6 @@ class ECGService(QObject):
         self.reader.leads_off_detected.connect(self._handle_leads_off)
         self.reader.connection_error.connect(self._handle_connection_error)
 
-    def set_port(self, port: str):
-        """Chooses the serial port for the next session (ignored while reading)."""
-        if not self.reader.isRunning():
-            self.reader.port = port
-
     def start_monitoring(self):
         """Starts monitoring and resets all state for a new session."""
         # 1. Reset Filter State
@@ -187,12 +181,13 @@ class ECGService(QObject):
         # 3. Reset Peak Detector State (Crucial for new session)
         self.peak_detector.absolute_sample_count = 0
         self.peak_detector.last_peak_absolute_time = 0
-        self.peak_detector.edr_times = []
-        self.peak_detector.edr_amps = []
+        self.peak_detector.last_valid_rr = None
+        self.peak_detector.rejected_in_row = 0
+        self.peak_detector.recent_rr.clear()
         
         # 4. Restart threads if they are not running
         if not self.peak_detector.isRunning():
-            self.peak_detector.is_running = True  # stop() leaves it False
+            self.peak_detector.is_running = True  # needed for a second session
             self.peak_detector.start()
         if not self.reader.isRunning():
             self.reader.start()
@@ -313,6 +308,8 @@ class ECGService(QObject):
         if is_off:
             self.sensor_status_changed.emit(False, "Electrode Disconnected!")
             self.peak_detector.last_peak_absolute_time = 0
+            self.peak_detector.last_valid_rr = None
+            self.peak_detector.recent_rr.clear()
             self.is_first_chunk = True
             self._live_buffer = []
             self.rr_history.clear()
