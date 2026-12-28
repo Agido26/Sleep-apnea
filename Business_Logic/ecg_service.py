@@ -138,7 +138,7 @@ class ECGService(QObject):
     apnea_event_occurred = pyqtSignal(dict)
     # ----------------------------------------------------------
 
-    def __init__(self, port="COM4", baudrate=115200, sample_rate=250):
+    def __init__(self, port="COM9", baudrate=115200, sample_rate=250):
         super().__init__()
         self.sample_rate = sample_rate
         nyquist = 0.5 * self.sample_rate

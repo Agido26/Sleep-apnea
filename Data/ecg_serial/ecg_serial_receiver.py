@@ -12,7 +12,7 @@ class ECGSerialReader(QThread):
     leads_off_detected = pyqtSignal(bool)
     connection_error = pyqtSignal(str)
 
-    def __init__(self, port="COM4", baudrate=115200, sample_rate=250, window_seconds=10):
+    def __init__(self, port="COM9", baudrate=115200, sample_rate=250, window_seconds=10):
         super().__init__()
         self.port = port
         self.baudrate = baudrate
