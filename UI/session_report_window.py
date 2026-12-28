@@ -113,7 +113,6 @@ class SessionReportWindow(QMainWindow):
         for key, title, color in [
             ("duration", "Duration", "black"),
             ("events", "Apnea Events", "darkred"),
-            ("index", "Apnea Index (events/h)", "darkred"),
             ("bpm", "Average BPM", "blue"),
             ("hrv", "Average HRV (RMSSD)", "purple"),
             ("drop", "Max HRV Drop", "darkorange"),
@@ -186,7 +185,6 @@ class SessionReportWindow(QMainWindow):
             f"Started: {session.start_time or '—'}")
         self.summary_labels["duration"].setText(format_clock(session.duration_seconds))
         self.summary_labels["events"].setText(str(session.event_count))
-        self.summary_labels["index"].setText(f"{session.apnea_index:.2f}")
         self.summary_labels["bpm"].setText(f"{session.average_bpm:.1f}")
         self.summary_labels["hrv"].setText(f"{session.average_hrv_rmssd:.1f} ms")
         max_drop = max((e.drop_percent for e in session.apnea_events), default=0.0)
