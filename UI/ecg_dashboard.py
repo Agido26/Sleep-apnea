@@ -2,11 +2,12 @@ import sys
 from collections import deque
 from PyQt6.QtWidgets import (QMainWindow, QApplication, QLabel, QVBoxLayout,
                              QWidget, QHBoxLayout, QPushButton, QCheckBox,
-                             QMessageBox)
+                             QMessageBox, QComboBox)
 from PyQt6.QtCore import Qt, QTimer
 import pyqtgraph as pg
 
 from Business_Logic.ecg_service import ECGService
+from Business_Logic.arduino_port_service import ArduinoPortService
 from Business_Logic.session_manager import SessionRecorder, format_clock
 from Business_Logic.voice_alerter import VoiceAlerter
 from UI.session_report_window import SessionReportWindow
@@ -39,7 +40,7 @@ class ECGDashboard(QMainWindow):
         info_layout = QHBoxLayout()
 
         # --- Labels ---
-        self.status_label = QLabel("Status: Connecting...")
+        self.status_label = QLabel("Status: Select a port and press Start")
         self.bpm_label = QLabel("BPM: --")
         self.bpm_label.setStyleSheet("font-size: 24px; font-weight: bold; color: blue;")
         self.rr_label = QLabel("RR: -- ms")
@@ -53,7 +54,7 @@ class ECGDashboard(QMainWindow):
         self.apnea_count_label.setStyleSheet("font-size: 24px; font-weight: bold; color: darkred;")
 
         # --- Session recording indicator ---
-        self.session_timer_label = QLabel("● SESSION 00:00:00")
+        self.session_timer_label = QLabel("■ NOT STARTED")
         self.session_timer_label.setStyleSheet(
             "font-size: 16px; font-weight: bold; color: darkred;")
 
@@ -68,8 +69,8 @@ class ECGDashboard(QMainWindow):
 
         # --- Controls row ---
         controls_layout = QHBoxLayout()
-        self.stop_start_button = QPushButton("⏹ Stop Session & Open Report")
-        self.stop_start_button.setStyleSheet(self.RED_BUTTON)
+        self.stop_start_button = QPushButton("▶ Start Session")
+        self.stop_start_button.setStyleSheet(self.GREEN_BUTTON)
         self.stop_start_button.clicked.connect(self._on_stop_start_clicked)
 
         self.voice_checkbox = QCheckBox("🔊 Voice alert on apnea")
@@ -77,6 +78,19 @@ class ECGDashboard(QMainWindow):
         self.voice_checkbox.toggled.connect(
             lambda checked: self.voice_alerter.set_enabled(checked))
 
+        # --- Port selection ---
+        self.port_service = ArduinoPortService()
+        self._ports = []
+        self._user_picked_port = False
+        self.port_combo = QComboBox()
+        self.port_combo.setMinimumWidth(320)
+        self.port_combo.activated.connect(self._on_port_picked)
+        self.refresh_button = QPushButton("⟳ Refresh")
+        self.refresh_button.clicked.connect(self.refresh_ports)
+
+        controls_layout.addWidget(QLabel("Port:"))
+        controls_layout.addWidget(self.port_combo)
+        controls_layout.addWidget(self.refresh_button)
         controls_layout.addWidget(self.stop_start_button)
         controls_layout.addWidget(self.voice_checkbox)
         controls_layout.addStretch(1)
@@ -110,7 +124,6 @@ class ECGDashboard(QMainWindow):
         self.ecg_service = ECGService(port="COM4", baudrate=115200, sample_rate=250)
         self.session_recorder = SessionRecorder()   # Feature 1
         self.voice_alerter = VoiceAlerter(enabled=True)  # Feature 3
-        self.session_recorder.start()               # session begins at app start
 
         # --- Service -> UI ---
         self.ecg_service.live_chunk_ready.connect(self.store_live_chunk)
@@ -133,13 +146,46 @@ class ECGDashboard(QMainWindow):
 
         self.timer = QTimer()
         self.timer.timeout.connect(self.draw_graph)
-        self.timer.start(33)
 
         self.session_clock = QTimer()
         self.session_clock.timeout.connect(self._update_session_clock)
-        self.session_clock.start(1000)
 
-        self.ecg_service.start_monitoring()
+        # Watch for boards being plugged in / removed while idle
+        self.port_timer = QTimer()
+        self.port_timer.timeout.connect(self.refresh_ports)
+        self.port_timer.start(2000)
+        self.refresh_ports()
+
+    # ------------------------------------------------------------------
+    # Ports
+    # ------------------------------------------------------------------
+    def refresh_ports(self):
+        if self.session_recorder.is_active():
+            return
+        ports = self.port_service.list_ports()
+        if ports == self._ports and self.port_combo.count():
+            return
+        previous = self.port_combo.currentData()
+        self._ports = ports
+        self.port_combo.clear()
+        for info in ports:
+            self.port_combo.addItem(info.label, info.device)
+        # keep a manual choice; otherwise the first item (Arduino) stays selected
+        index = self.port_combo.findData(previous)
+        if self._user_picked_port and index >= 0:
+            self.port_combo.setCurrentIndex(index)
+        else:
+            self._user_picked_port = False
+        if not ports:
+            self.port_combo.addItem("No ports found - connect the Arduino", None)
+        self.stop_start_button.setEnabled(bool(ports))
+
+    def _on_port_picked(self, _index: int):
+        self._user_picked_port = True
+
+    def _set_port_controls_enabled(self, enabled: bool):
+        self.port_combo.setEnabled(enabled)
+        self.refresh_button.setEnabled(enabled)
 
     # ------------------------------------------------------------------
     # Graph
@@ -268,20 +314,48 @@ class ECGDashboard(QMainWindow):
         self.session_timer_label.setText("■ SESSION SAVED")
         self.stop_start_button.setText("▶ Start New Session")
         self.stop_start_button.setStyleSheet(self.GREEN_BUTTON)
+        self._set_port_controls_enabled(True)
+        self.refresh_ports()
         self.report_window = SessionReportWindow(current_session=session)
-        self.report_window.new_session_requested.connect(self._start_new_session)
+        self.report_window.new_session_requested.connect(self._prepare_new_session)
         self.report_window.window_closed.connect(self.show)
         self.report_window.show()
         self.hide()
 
     def _start_new_session(self):
+        port = self.port_combo.currentData()
+        if not port:
+            return
+        self._reset_session_view()
+        self._set_port_controls_enabled(False)
+        self.ecg_service.set_port(port)
         self.session_recorder.start()
         self.ecg_service.start_monitoring()
         self.timer.start(33)
         self.session_clock.start(1000)
+        self.session_timer_label.setText("● SESSION 00:00:00")
+        self.status_label.setText(f"Status: Using {port}")
+        self.stop_start_button.setText("⏹ Stop Session & Open Report")
+        self.stop_start_button.setStyleSheet(self.RED_BUTTON)
+        # The reader needs ~2 s to open the port; stopping earlier would freeze the app
+        self.stop_start_button.setEnabled(False)
+        QTimer.singleShot(2500, lambda: self.stop_start_button.setEnabled(True))
+
+    def _prepare_new_session(self):
+        """Back to the ready screen; recording begins when Start is pressed."""
+        self._reset_session_view()
+        self.session_timer_label.setText("■ NOT STARTED")
+        self.status_label.setText("Status: Select a port and press Start")
+        self.status_label.setStyleSheet("")
+        self.stop_start_button.setText("▶ Start Session")
+        self.show()
+
+    def _reset_session_view(self):
         self.plot_data = deque([512] * 1000, maxlen=1000)
         self.total_samples_received = 0
         self.current_absolute_peaks = []
+        self.ecg_line.setData(list(self.plot_data))
+        self.peak_scatter.setData([], [])
         self.bpm_label.setText("BPM: --")
         self.rr_label.setText("RR: -- ms")
         self.hrv_label.setText("HRV (RMSSD): -- ms")
@@ -289,10 +363,6 @@ class ECGDashboard(QMainWindow):
         self.apnea_status_label.setStyleSheet(
             "font-size: 22px; font-weight: bold; color: green;")
         self.apnea_count_label.setText("Events Detected: 0")
-        self.status_label.setText("Status: Connecting...")
-        self.stop_start_button.setText("⏹ Stop Session & Open Report")
-        self.stop_start_button.setStyleSheet(self.RED_BUTTON)
-        self.show()
 
     # ------------------------------------------------------------------
     def closeEvent(self, event):

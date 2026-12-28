@@ -165,6 +165,11 @@ class ECGService(QObject):
         self.reader.leads_off_detected.connect(self._handle_leads_off)
         self.reader.connection_error.connect(self._handle_connection_error)
 
+    def set_port(self, port: str):
+        """Chooses the serial port for the next session (ignored while reading)."""
+        if not self.reader.isRunning():
+            self.reader.port = port
+
     def start_monitoring(self):
         """Starts monitoring and resets all state for a new session."""
         # 1. Reset Filter State
@@ -187,6 +192,7 @@ class ECGService(QObject):
         
         # 4. Restart threads if they are not running
         if not self.peak_detector.isRunning():
+            self.peak_detector.is_running = True  # stop() leaves it False
             self.peak_detector.start()
         if not self.reader.isRunning():
             self.reader.start()
