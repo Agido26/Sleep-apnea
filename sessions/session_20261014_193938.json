@@ -1,0 +1,49 @@
+{
+  "session_id": "2e04fafb",
+  "created_at": "2026-10-14T19:36:13",
+  "patient_name": "",
+  "sample_rate": 250,
+  "start_time": "2026-10-14T19:36:13",
+  "end_time": "2026-10-14T19:39:38",
+  "duration_seconds": 205.0,
+  "average_bpm": 75.8,
+  "average_hrv_rmssd": 33.9,
+  "apnea_events": [
+    {
+      "event_number": 1,
+      "timestamp": "2026-10-14T19:37:18",
+      "elapsed_seconds": 65.0,
+      "hrv_baseline_ms": 28.0,
+      "hrv_at_event_ms": 16.5,
+      "drop_ratio": 0.59,
+      "bpm_before": 79.2,
+      "bpm_after": 80.9,
+      "complete": true
+    },
+    {
+      "event_number": 2,
+      "timestamp": "2026-10-14T19:38:18",
+      "elapsed_seconds": 125.0,
+      "hrv_baseline_ms": 37.7,
+      "hrv_at_event_ms": 19.9,
+      "drop_ratio": 0.527,
+      "bpm_before": 78.9,
+      "bpm_after": 76.1,
+      "complete": true
+    },
+    {
+      "event_number": 3,
+      "timestamp": "2026-10-14T19:39:22",
+      "elapsed_seconds": 189.0,
+      "hrv_baseline_ms": 37.5,
+      "hrv_at_event_ms": 18.5,
+      "drop_ratio": 0.494,
+      "bpm_before": 81.7,
+      "bpm_after": 78.4,
+      "complete": true
+    }
+  ],
+  "notes": [],
+  "event_count": 3,
+  "apnea_index": 52.68
+}

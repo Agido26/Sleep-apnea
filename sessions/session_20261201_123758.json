@@ -1,0 +1,115 @@
+{
+  "session_id": "48783931",
+  "created_at": "2026-12-01T12:31:00",
+  "patient_name": "",
+  "sample_rate": 250,
+  "start_time": "2026-12-01T12:31:00",
+  "end_time": "2026-12-01T12:37:58",
+  "duration_seconds": 417.5,
+  "average_bpm": 84.0,
+  "average_hrv_rmssd": 36.2,
+  "apnea_events": [
+    {
+      "event_number": 1,
+      "timestamp": "2026-12-01T12:32:30",
+      "elapsed_seconds": 89.5,
+      "hrv_baseline_ms": 32.3,
+      "hrv_at_event_ms": 20.2,
+      "drop_ratio": 0.625,
+      "bpm_before": 93.1,
+      "bpm_after": 82.6,
+      "complete": true
+    },
+    {
+      "event_number": 2,
+      "timestamp": "2026-12-01T12:33:16",
+      "elapsed_seconds": 135.5,
+      "hrv_baseline_ms": 46.7,
+      "hrv_at_event_ms": 26.8,
+      "drop_ratio": 0.573,
+      "bpm_before": 83.9,
+      "bpm_after": 78.4,
+      "complete": true
+    },
+    {
+      "event_number": 3,
+      "timestamp": "2026-12-01T12:34:04",
+      "elapsed_seconds": 183.5,
+      "hrv_baseline_ms": 43.8,
+      "hrv_at_event_ms": 23.0,
+      "drop_ratio": 0.525,
+      "bpm_before": 91.2,
+      "bpm_after": 83.0,
+      "complete": true
+    },
+    {
+      "event_number": 4,
+      "timestamp": "2026-12-01T12:34:37",
+      "elapsed_seconds": 216.5,
+      "hrv_baseline_ms": 48.8,
+      "hrv_at_event_ms": 31.2,
+      "drop_ratio": 0.64,
+      "bpm_before": 84.1,
+      "bpm_after": 81.1,
+      "complete": true
+    },
+    {
+      "event_number": 5,
+      "timestamp": "2026-12-01T12:35:00",
+      "elapsed_seconds": 239.5,
+      "hrv_baseline_ms": 48.8,
+      "hrv_at_event_ms": 30.5,
+      "drop_ratio": 0.625,
+      "bpm_before": 86.6,
+      "bpm_after": 83.9,
+      "complete": true
+    },
+    {
+      "event_number": 6,
+      "timestamp": "2026-12-01T12:35:17",
+      "elapsed_seconds": 256.5,
+      "hrv_baseline_ms": 48.8,
+      "hrv_at_event_ms": 23.1,
+      "drop_ratio": 0.473,
+      "bpm_before": 83.8,
+      "bpm_after": 84.1,
+      "complete": true
+    },
+    {
+      "event_number": 7,
+      "timestamp": "2026-12-01T12:35:39",
+      "elapsed_seconds": 278.5,
+      "hrv_baseline_ms": 48.8,
+      "hrv_at_event_ms": 27.9,
+      "drop_ratio": 0.571,
+      "bpm_before": 84.2,
+      "bpm_after": 85.9,
+      "complete": true
+    },
+    {
+      "event_number": 8,
+      "timestamp": "2026-12-01T12:35:56",
+      "elapsed_seconds": 295.5,
+      "hrv_baseline_ms": 48.8,
+      "hrv_at_event_ms": 21.5,
+      "drop_ratio": 0.44,
+      "bpm_before": 85.5,
+      "bpm_after": 83.5,
+      "complete": true
+    },
+    {
+      "event_number": 9,
+      "timestamp": "2026-12-01T12:37:52",
+      "elapsed_seconds": 411.5,
+      "hrv_baseline_ms": 41.0,
+      "hrv_at_event_ms": 20.0,
+      "drop_ratio": 0.488,
+      "bpm_before": 81.1,
+      "bpm_after": 87.0,
+      "complete": true
+    }
+  ],
+  "notes": [],
+  "event_count": 9,
+  "apnea_index": 77.6
+}
