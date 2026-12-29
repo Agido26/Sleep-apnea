@@ -1,0 +1,17 @@
+{
+  "session_id": "8a33e059",
+  "created_at": "2026-12-02T12:49:18",
+  "patient_name": "",
+  "sample_rate": 250,
+  "start_time": "2026-12-02T12:49:18",
+  "end_time": "2026-12-02T12:49:24",
+  "duration_seconds": 6.1,
+  "average_bpm": 0.0,
+  "average_hrv_rmssd": 0.0,
+  "apnea_events": [],
+  "notes": [
+    "[2026-12-02T12:49:18] PROBLEM: Error: Failed to connect: could not open port 'COM4': FileNotFoundError(2, 'The system cannot find the file specified.', None, 2)"
+  ],
+  "event_count": 0,
+  "apnea_index": 0.0
+}

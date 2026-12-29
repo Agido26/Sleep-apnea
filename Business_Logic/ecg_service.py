@@ -1,15 +1,16 @@
 import queue
+from datetime import datetime
+import numpy as np
+from collections import deque
 from PyQt6.QtCore import QObject, pyqtSignal, QThread
 from Data.ecg_serial.ecg_serial_receiver import ECGSerialReader
-import numpy as np
-# ── ADDED: lfilter and lfilter_zi for real-time IIR filtering ──
 from scipy.signal import find_peaks, butter, filtfilt, lfilter, lfilter_zi
 
 
 class ECGPeakDetector(QThread):
-    """Thread 2: Finds peaks and calculates instantaneous RR intervals."""
-    # Emits: (bpm, hrv_sdnn, x_peaks_ui, y_peaks_ui, rr_intervals_ms, absolute_peak_times)
-    analysis_results = pyqtSignal(int, float, list, list, list, list)
+    """Thread 2: Peak detection, RR, and HRV extraction"""
+    # Emits: (bpm, x_peaks_ui, y_peaks_ui, rr_intervals_ms)
+    analysis_results = pyqtSignal(int, list, list, list)
 
     def __init__(self, sample_rate=250):
         super().__init__()
@@ -17,17 +18,13 @@ class ECGPeakDetector(QThread):
         self.data_queue = queue.Queue()
         self.is_running = True
         self.absolute_sample_count = 0
-        self.peak_timestamps = []
+        self.last_peak_absolute_time = 0
+        self.last_valid_rr = None
+        self.rejected_in_row = 0
+        self.recent_rr = deque(maxlen=5)
 
     def add_buffer(self, raw_buffer, smoothed_buffer):
         self.data_queue.put((raw_buffer, smoothed_buffer))
-
-    def _butter_bandpass_filter(self, data, lowcut=0.5, highcut=40.0, fs=250.0, order=3):
-        nyquist = 0.5 * fs
-        low = lowcut / nyquist
-        high = highcut / nyquist
-        b, a = butter(order, [low, high], btype='band')
-        return filtfilt(b, a, data)
 
     def run(self):
         while self.is_running:
@@ -41,42 +38,77 @@ class ECGPeakDetector(QThread):
         raw_data = np.array(raw_buffer)
         smoothed_data = np.array(smoothed_buffer)
 
-        filtered_data = self._butter_bandpass_filter(raw_data)
-        threshold = np.mean(filtered_data) + 1.2 * np.std(filtered_data)
+        filtered_data = self._butter_bandpass_filter(raw_data, 0.5, 40.0, self.sample_rate)
+        
+        # التعديل الجديد: استخدام الإحصاء المتين لحساب العتبة
+        median_val = np.median(filtered_data)
+        # حساب الانحراف المطلق للوسيط (MAD)
+        mad = np.median(np.abs(filtered_data - median_val))
+        
+        # إذا كان الإشارة مستقرة جداً (مدى ضعيف)، نضع حداً أدنى للعتبة لمنع التقاط الضجيج
+        if mad < 10: 
+            threshold = median_val + 50
+        else:
+            # العتبة = الوسيط + 4 أضعاف انحراف الوسيط المطلق
+            threshold = median_val + (4.0 * mad)
+
+        # A beat must also reach 40% of the R-peak height, so T waves are not counted
+        threshold = max(threshold, median_val + 0.4 * (np.percentile(filtered_data, 99.5) - median_val))
+
         min_distance = int(self.sample_rate * 0.4)
         peaks, _ = find_peaks(filtered_data, height=threshold, distance=min_distance)
 
-        if len(peaks) > 1:
-            absolute_peaks = [p + self.absolute_sample_count for p in peaks]
-            self.absolute_sample_count += len(raw_data)
-            self.peak_timestamps.extend(absolute_peaks)
+        # Each call brings 1 second of NEW samples; the window overlaps the previous one
+        self.absolute_sample_count += self.sample_rate
+        window_start = self.absolute_sample_count - len(raw_data)
 
-            cutoff = self.absolute_sample_count - (60 * self.sample_rate)
-            self.peak_timestamps = [t for t in self.peak_timestamps if t > cutoff]
+        # Count every beat only once. Beats in the last 0.2 s wait for the next call.
+        limit = len(raw_data) - int(self.sample_rate * 0.2)
+        new_peaks = [int(p) + window_start for p in peaks
+                     if p < limit and int(p) + window_start >= self.last_peak_absolute_time + min_distance]
+        rr_intervals_ms = self._calculate_rr_intervals(new_peaks)
+        self.recent_rr.extend(rr_intervals_ms)
+        bpm = self._calculate_bpm(list(self.recent_rr)) if len(peaks) else 0
+        x_indices, y_values = self._map_ecg_peaks_to_ui(peaks, smoothed_data, len(raw_data))
+        self.analysis_results.emit(bpm, x_indices, y_values, rr_intervals_ms)
 
-            rr_intervals_ms = []
-            for i in range(1, len(self.peak_timestamps)):
-                rr_time_sec = (self.peak_timestamps[i] - self.peak_timestamps[i-1]) / self.sample_rate
-                rr_intervals_ms.append(rr_time_sec * 1000.0)
+    def _calculate_rr_intervals(self, new_peaks):
+        rr_intervals_ms = []
+        for peak in new_peaks:
+            if self.last_peak_absolute_time > 0:
+                rr_ms = (peak - self.last_peak_absolute_time) / self.sample_rate * 1000.0
+                if 300 < rr_ms < 2000:
+                    jump = (self.last_valid_rr is not None and
+                            abs(rr_ms - self.last_valid_rr) / self.last_valid_rr > 0.35)
+                    if jump and self.rejected_in_row < 3:
+                        self.rejected_in_row += 1  # probably noise
+                    else:
+                        rr_intervals_ms.append(rr_ms)
+                        self.last_valid_rr = rr_ms
+                        self.rejected_in_row = 0
+            self.last_peak_absolute_time = peak
+        return rr_intervals_ms
 
-            if len(rr_intervals_ms) > 0:
-                mean_rr = np.mean(rr_intervals_ms) / 1000.0
-                real_bpm = int(60 / mean_rr)
-                hrv_sdnn = float(np.std(rr_intervals_ms))
-            else:
-                real_bpm = 0
-                hrv_sdnn = 0.0
+    def _calculate_bpm(self, rr_intervals_ms):
+        if not rr_intervals_ms:
+            return 0
+        # Average the last 5 beats (or fewer if we don't have 5 yet)
+        recent_rrs = rr_intervals_ms[-5:]
+        avg_rr_sec = (sum(recent_rrs) / len(recent_rrs)) / 1000.0
+        return int(60 / avg_rr_sec)
 
-            ui_window_size = 1000
-            offset = len(raw_data) - ui_window_size
-            x_indices = [int(p - offset) for p in peaks if p >= offset]
-            y_values = [int(smoothed_data[p]) for p in peaks if p >= offset]
+    def _map_ecg_peaks_to_ui(self, peaks, smoothed_data, buffer_len):
+        # بدلاً من حساب موقع معقد، نحسب فقط: كم عينة مرت منذ حدوث هذه القمة؟
+        samples_ago = [buffer_len - p for p in peaks]
+        y_values = [int(smoothed_data[p]) for p in peaks]
+        return samples_ago, y_values
 
-            self.analysis_results.emit(real_bpm, hrv_sdnn, x_indices, y_values,
-                                       rr_intervals_ms, self.peak_timestamps)
-        else:
-            self.absolute_sample_count += len(raw_data)
-            self.analysis_results.emit(0, 0.0, [], [], [], self.peak_timestamps)
+    def _butter_bandpass_filter(self, data, lowcut, highcut, fs, order=3):
+        nyquist = 0.5 * fs
+        low = lowcut / nyquist
+        high = highcut / nyquist
+        b, a = butter(order, [low, high], btype='band')
+        return filtfilt(b, a, data)
 
     def stop(self):
         self.is_running = False
@@ -84,136 +116,207 @@ class ECGPeakDetector(QThread):
 
 
 class ECGService(QObject):
-    """Coordinates threads and runs the 60-second Apnea Detection Logic (Pathway A)"""
-    live_sample_ready = pyqtSignal(int)       # ← SAME signal name, UI unchanged
+    """
+    Coordinates threads and calculates the Apnea Index.
+
+    NEW: emits `apnea_event_occurred(dict)` whenever the state machine
+    CONFIRMS an event. The dict carries the clinical details; consumers:
+      - SessionRecorder -> builds the session record
+      - VoiceAlerter    -> spoken warning
+    The dashboard keeps using apnea_warning_triggered for its label.
+    """
+    live_chunk_ready = pyqtSignal(list)
     bpm_updated = pyqtSignal(int)
+    rr_updated = pyqtSignal(list)
     hrv_updated = pyqtSignal(float)
     peaks_detected = pyqtSignal(list, list)
     apnea_warning_triggered = pyqtSignal(bool, str)
+    apnea_event_count_updated = pyqtSignal(int)
     sensor_status_changed = pyqtSignal(bool, str)
+    # NEW ------------------------------------------------------
+    apnea_event_occurred = pyqtSignal(dict)
+    # ----------------------------------------------------------
 
-    def __init__(self, port="COM4", baudrate=115200, sample_rate=250):
+    def __init__(self, port="COM9", baudrate=115200, sample_rate=250):
         super().__init__()
         self.sample_rate = sample_rate
-
-        # ──────────────────────────────────────────────────────────────
-        # NEW: Real-Time IIR Butterworth Filter for live UI signal
-        # This is the core improvement from the newest code.
-        # lfilter is a causal IIR filter — zero latency, sample-by-sample,
-        # with continuous state memory (zi) so there are NO edge artifacts.
-        # ──────────────────────────────────────────────────────────────
         nyquist = 0.5 * self.sample_rate
         self.live_b, self.live_a = butter(2, [0.5 / nyquist, 40.0 / nyquist], btype='band')
         self.live_zi = lfilter_zi(self.live_b, self.live_a)
-        self.is_first_sample = True
+        self.is_first_chunk = True
+        self._live_buffer = []
+        self._chunk_size = 10
 
-        # Apnea Detection State (Pathway A)
-        self.bpm_history = []
+        self.rr_history = deque(maxlen=150)
+        self.baseline_rmssd = deque(maxlen=60)
+        self.ai_history = deque(maxlen=60)
+        self.consecutive_apnea_windows = 0
         self.apnea_event_count = 0
+        self.apnea_cooldown = 0
 
-        # Thread 1: Serial Reading
         self.reader = ECGSerialReader(port=port, baudrate=baudrate, sample_rate=self.sample_rate)
-        # Thread 2: Peak Detection
         self.peak_detector = ECGPeakDetector(sample_rate=self.sample_rate)
         self.peak_detector.start()
 
-        # ──────────────────────────────────────────────────────────────
-        # CHANGED: Instead of directly forwarding raw samples to UI,
-        # intercept them through the IIR filter first.
-        #
-        # OLD: self.reader.new_sample_ready.connect(self.live_sample_ready.emit)
-        # NEW:
-        # ──────────────────────────────────────────────────────────────
-        self.reader.new_sample_ready.connect(self._process_live_sample)
-
+        self.reader.new_chunk_ready.connect(self._process_live_chunk)
         self.reader.buffer_updated.connect(self.peak_detector.add_buffer)
         self.peak_detector.analysis_results.connect(self._handle_analysis_results)
         self.reader.leads_off_detected.connect(self._handle_leads_off)
         self.reader.connection_error.connect(self._handle_connection_error)
 
-    # ──────────────────────────────────────────────────────────────────
-    # NEW METHOD: The only addition to the service layer
-    # ──────────────────────────────────────────────────────────────────
-    def _process_live_sample(self, raw_value: int):
-        """Applies continuous IIR bandpass filter to each incoming sample.
-        
-        Why this makes the signal smoother:
-        - The old code sent raw EMA-smoothed ADC values (still had baseline
-          wander, powerline noise, and muscle artifacts).
-        - This IIR Butterworth bandpass (0.5–40 Hz) removes all of that
-          in real-time with ZERO latency because lfilter is causal.
-        - The zi state variable carries filter memory between samples,
-          so there are no startup transients or edge artifacts.
-        """
-        if self.is_first_sample:
-            # Initialize filter state to the first sample value
-            # to avoid a huge transient spike at startup
-            self.live_zi = self.live_zi * raw_value
-            self.is_first_sample = False
-
-        # lfilter processes even a single sample efficiently
-        # (just a few multiply-accumulate operations)
-        filtered, self.live_zi = lfilter(
-            self.live_b, self.live_a, [raw_value], zi=self.live_zi
-        )
-
-        # Bandpass filter centers the waveform at 0.
-        # Re-add 512 to place it back in the UI's expected 0–1023 range.
-        clean_value = int(filtered[0] + 512)
-        self.live_sample_ready.emit(clean_value)
-
     def start_monitoring(self):
-        self.reader.start()
+        """Starts monitoring and resets all state for a new session."""
+        # 1. Reset Filter State
+        self.is_first_chunk = True
+        self._live_buffer = []
+        
+        # 2. Reset HRV & Apnea State
+        self.rr_history.clear()
+        self.baseline_rmssd.clear()
+        self.ai_history.clear()
+        self.consecutive_apnea_windows = 0
+        self.apnea_cooldown = 0
+        self.apnea_event_count = 0
+        
+        # 3. Reset Peak Detector State (Crucial for new session)
+        self.peak_detector.absolute_sample_count = 0
+        self.peak_detector.last_peak_absolute_time = 0
+        self.peak_detector.last_valid_rr = None
+        self.peak_detector.rejected_in_row = 0
+        self.peak_detector.recent_rr.clear()
+        
+        # 4. Restart threads if they are not running
+        if not self.peak_detector.isRunning():
+            self.peak_detector.is_running = True  # needed for a second session
+            self.peak_detector.start()
+        if not self.reader.isRunning():
+            self.reader.start()
 
     def stop_monitoring(self):
-        self.reader.stop()
-        self.peak_detector.stop()
+        if self.reader.isRunning():
+            self.reader.stop()
+        if self.peak_detector.isRunning():
+            self.peak_detector.stop()
 
-    def _handle_analysis_results(self, bpm, hrv, x_peaks, y_peaks,
-                                  rr_intervals_ms, peak_timestamps):
-        """Receives data from Peak Detector and runs the 60s Apnea Logic."""
+    def _process_live_chunk(self, chunk: list):
+        if self.is_first_chunk:
+            self.live_zi = self.live_zi * chunk[0]
+            self.is_first_chunk = False
+        filtered_chunk, self.live_zi = lfilter(self.live_b, self.live_a, chunk, zi=self.live_zi)
+        clean_chunk = [int(val + 512) for val in filtered_chunk]
+        self.live_chunk_ready.emit(clean_chunk)
+
+    def _handle_analysis_results(self, bpm, x_peaks, y_peaks, rr_intervals_ms):
         self.bpm_updated.emit(bpm)
-        self.hrv_updated.emit(hrv)
+        self.rr_updated.emit(rr_intervals_ms)
         self.peaks_detected.emit(x_peaks, y_peaks)
 
-        if bpm > 0 and len(rr_intervals_ms) > 0:
-            self._detect_apnea_v_shape(bpm, rr_intervals_ms)
+        if rr_intervals_ms:
+            self._process_rr_for_hrv(rr_intervals_ms)
 
-    def _detect_apnea_v_shape(self, current_bpm, rr_intervals_ms):
-        """
-        Proposal Phase 3, Pathway A:
-        Scans the 60-second window for Bradycardia (drop) followed by Tachycardia (spike).
-        """
-        self.bpm_history.append(current_bpm)
-        if len(self.bpm_history) > 60:
-            self.bpm_history.pop(0)
+    def _process_rr_for_hrv(self, rr_intervals_ms):
+        for rr in rr_intervals_ms:
+            self.rr_history.append(rr)
+        if len(self.rr_history) >= 40:
+            self._evaluate_apnea_index()
 
-        if len(self.bpm_history) < 30:
+    def _clean_rr_series(self, raw_rr_list):
+        if len(raw_rr_list) < 5:
+            return raw_rr_list
+        med_rr = np.median(raw_rr_list)
+        clean_rr = []
+        for rr in raw_rr_list:
+            # Relaxed bounds: allow within 30% of median (was 20%)
+            if 0.7 * med_rr <= rr <= 1.3 * med_rr:
+                # Removed the harsh 25% step-to-step restriction
+                clean_rr.append(rr)
+        return clean_rr if len(clean_rr) >= 10 else list(raw_rr_list)
+
+    def _calculate_hrv_features(self, rr_list):
+        clean_rr = self._clean_rr_series(rr_list)
+        rmssd = self._calculate_rmssd(clean_rr)
+        sdrr = self._calculate_sdrr(clean_rr)
+        return rmssd, sdrr
+
+    def _evaluate_apnea_index(self):
+        current_rr = list(self.rr_history)
+        rmssd_t, sdrr_t = self._calculate_hrv_features(current_rr)
+        self.hrv_updated.emit(round(rmssd_t, 1))
+
+        if rmssd_t == 0 or sdrr_t == 0:
             return
 
-        baseline_bpm = np.mean(self.bpm_history)
-        bradycardia_threshold = baseline_bpm - 10
-        tachycardia_threshold = baseline_bpm + 10
+        if len(self.baseline_rmssd) < 10:
+            self.baseline_rmssd.append(rmssd_t)
+            return
 
-        recent_history = self.bpm_history[-30:]
-        has_brady = any(bpm < bradycardia_threshold for bpm in recent_history)
-        has_tachy = any(bpm > tachycardia_threshold for bpm in recent_history)
+        normal_rmssd = np.median(self.baseline_rmssd)
+        drop_ratio = rmssd_t / normal_rmssd if normal_rmssd > 0 else 1.0
 
-        if has_brady and has_tachy:
-            self.apnea_event_count += 1
-            self.apnea_warning_triggered.emit(
-                True, f"⚠️ APNEA EVENT DETECTED! (Total: {self.apnea_event_count})"
-            )
-            self.bpm_history = []
+        # الكود الجديد لحماية خط الأساس من الانخفاضات والارتفاعات الشاذة:
+        # نقبل فقط القيم التي تقع بين 75% و 130% من الطبيعي
+        if 0.75 <= drop_ratio <= 1.30:
+            self.baseline_rmssd.append(rmssd_t)
+            
+        self._run_simplified_state_machine(drop_ratio, rmssd_t, normal_rmssd)
+
+    def _run_simplified_state_machine(self, drop_ratio, current_rmssd, normal_rmssd):
+        is_apnea_suspected = drop_ratio < 0.65
+
+        if self.apnea_cooldown > 0:
+            self.apnea_cooldown -= 1
+            if not is_apnea_suspected:
+                self.consecutive_apnea_windows = 0
+            return
+
+        if is_apnea_suspected:
+            self.consecutive_apnea_windows += 1
         else:
-            self.apnea_warning_triggered.emit(False, "Normal Breathing Pattern")
+            self.consecutive_apnea_windows = 0
+
+        if self.consecutive_apnea_windows >= 2:
+            self.apnea_event_count += 1
+            msg = f"⚠️ Apnea Event! (HRV dropped from {int(normal_rmssd)} to {int(current_rmssd)})"
+            self.apnea_warning_triggered.emit(True, msg)
+            self.apnea_event_count_updated.emit(self.apnea_event_count)
+            # NEW: notify the session recorder + voice alerter -------------
+            self.apnea_event_occurred.emit({
+                "timestamp": datetime.now().isoformat(timespec="seconds"),
+                "rmssd_at_event": round(float(current_rmssd), 1),
+                "baseline_rmssd": round(float(normal_rmssd), 1),
+                "drop_ratio": round(float(drop_ratio), 3),
+                "event_count": self.apnea_event_count,
+            })
+            # ---------------------------------------------------------------
+            self.consecutive_apnea_windows = 0
+            self.apnea_cooldown = 15
+        else:
+            self.apnea_warning_triggered.emit(False, f"Normal HRV: {int(current_rmssd)} ms")
+
+    def _calculate_rmssd(self, rr_list):
+        if len(rr_list) < 2:
+            return 0.0
+        diff_rr = np.diff(rr_list)
+        return float(np.sqrt(np.mean(diff_rr ** 2)))
+
+    def _calculate_sdrr(self, rr_list):
+        if len(rr_list) < 2:
+            return 0.0
+        return float(np.std(rr_list))
 
     def _handle_leads_off(self, is_off: bool):
         if is_off:
             self.sensor_status_changed.emit(False, "Electrode Disconnected!")
-            self.bpm_history = []
-            # ── NEW: Reset filter state so reconnecting doesn't cause a spike ──
-            self.is_first_sample = True
+            self.peak_detector.last_peak_absolute_time = 0
+            self.peak_detector.last_valid_rr = None
+            self.peak_detector.recent_rr.clear()
+            self.is_first_chunk = True
+            self._live_buffer = []
+            self.rr_history.clear()
+            self.baseline_rmssd.clear()
+            self.ai_history.clear()
+            self.consecutive_apnea_windows = 0
+            self.apnea_cooldown = 0
         else:
             self.sensor_status_changed.emit(True, "Sensor Connected Normally")
 

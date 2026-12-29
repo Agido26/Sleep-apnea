@@ -1,0 +1,66 @@
+{
+  "session_id": "7321ca81",
+  "created_at": "2026-12-02T09:54:33",
+  "patient_name": "",
+  "sample_rate": 250,
+  "start_time": "2026-12-02T09:54:33",
+  "end_time": "2026-12-02T09:56:40",
+  "duration_seconds": 126.6,
+  "average_bpm": 71.9,
+  "average_hrv_rmssd": 83.3,
+  "apnea_events": [
+    {
+      "event_number": 1,
+      "timestamp": "2026-12-02T09:55:59",
+      "elapsed_seconds": 86.1,
+      "hrv_baseline_ms": 139.1,
+      "hrv_at_event_ms": 67.0,
+      "drop_ratio": 0.482,
+      "bpm_before": 71.5,
+      "bpm_after": 75.3,
+      "complete": true
+    },
+    {
+      "event_number": 2,
+      "timestamp": "2026-12-02T09:56:16",
+      "elapsed_seconds": 103.1,
+      "hrv_baseline_ms": 139.1,
+      "hrv_at_event_ms": 64.0,
+      "drop_ratio": 0.46,
+      "bpm_before": 74.9,
+      "bpm_after": 74.8,
+      "complete": true
+    },
+    {
+      "event_number": 3,
+      "timestamp": "2026-12-02T09:56:36",
+      "elapsed_seconds": 123.1,
+      "hrv_baseline_ms": 139.1,
+      "hrv_at_event_ms": 78.8,
+      "drop_ratio": 0.567,
+      "bpm_before": 72.3,
+      "bpm_after": 67.0,
+      "complete": true
+    }
+  ],
+  "notes": [
+    "[2026-12-02T09:54:36] PROBLEM: Electrode Disconnected!",
+    "[2026-12-02T09:54:45] OK: Sensor Connected Normally",
+    "[2026-12-02T09:54:45] PROBLEM: Electrode Disconnected!",
+    "[2026-12-02T09:54:45] OK: Sensor Connected Normally",
+    "[2026-12-02T09:54:45] PROBLEM: Electrode Disconnected!",
+    "[2026-12-02T09:54:45] OK: Sensor Connected Normally",
+    "[2026-12-02T09:54:45] PROBLEM: Electrode Disconnected!",
+    "[2026-12-02T09:54:45] OK: Sensor Connected Normally",
+    "[2026-12-02T09:54:45] PROBLEM: Electrode Disconnected!",
+    "[2026-12-02T09:55:35] OK: Sensor Connected Normally",
+    "[2026-12-02T09:55:35] PROBLEM: Electrode Disconnected!",
+    "[2026-12-02T09:55:35] OK: Sensor Connected Normally",
+    "[2026-12-02T09:55:35] PROBLEM: Electrode Disconnected!",
+    "[2026-12-02T09:55:35] OK: Sensor Connected Normally",
+    "[2026-12-02T09:55:38] PROBLEM: Electrode Disconnected!",
+    "[2026-12-02T09:55:38] OK: Sensor Connected Normally"
+  ],
+  "event_count": 3,
+  "apnea_index": 85.31
+}

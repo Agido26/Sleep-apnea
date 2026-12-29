@@ -1,0 +1,15 @@
+{
+  "session_id": "a95c1b89",
+  "created_at": "2026-10-14T20:25:36",
+  "patient_name": "",
+  "sample_rate": 250,
+  "start_time": "2026-10-14T20:25:36",
+  "end_time": "2026-10-14T20:25:42",
+  "duration_seconds": 6.1,
+  "average_bpm": 0.0,
+  "average_hrv_rmssd": 0.0,
+  "apnea_events": [],
+  "notes": [],
+  "event_count": 0,
+  "apnea_index": 0.0
+}
