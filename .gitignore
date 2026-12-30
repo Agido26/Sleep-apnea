@@ -5,6 +5,6 @@ build/
 dist/
 wheels/
 *.egg-info
-
+session/
 # Virtual environments
 .venv
