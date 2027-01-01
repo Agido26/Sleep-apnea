@@ -72,7 +72,7 @@ class VoiceAlerter:
     def _beep() -> None:
         try:
             import winsound
-            winsound.PlaySound("beep.wav",winsound.SND_ALIAS)
+            winsound.PlaySound("beep.wav",winsound.SND_FILENAME)
         except Exception:
             try:
                 print("\a", end="", flush=True)
